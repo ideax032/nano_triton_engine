@@ -11,7 +11,8 @@ class Config:
     vocab: int         
     eps: float         
     rope_theta: float  
-    tie: bool          
+    tie: bool 
+    max_seq_len: int         
 
     @property
     def head_dim(self):                 # 896 // 14 = 64 (not in Qwen2's config)
@@ -27,6 +28,7 @@ class Config:
         print(f"eps: {self.eps}")
         print(f"rope_theta: {self.rope_theta}")
         print(f"tie: {self.tie}")
+        print(f"max_seq_len: {self.max_seq_len}")
 
     @classmethod
     def load(cls, path):
@@ -35,7 +37,8 @@ class Config:
                    c["num_attention_heads"], c["num_key_value_heads"],
                    c["intermediate_size"], c["vocab_size"],
                    c["rms_norm_eps"], c["rope_theta"],
-                   c.get("tie_word_embeddings", False))
+                   c.get("tie_word_embeddings", False), c["max_position_embeddings"])
 
-config = Config.load("models/qwen2.5-0.5b")
-config.display()
+if __name__ == "__main__":
+    config = Config.load("models/qwen2.5-0.5b")
+    config.display()

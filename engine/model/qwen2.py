@@ -3,7 +3,8 @@ import torch.nn as nn
 from safetensors.torch import load_file
 
 from .config import Config
-from .layers import Block, RMSNorm, rope_cache
+from .layers import *
+from .cache import KV_cache, repeat_kv, causal_mask
 
 
 class Backbone(nn.Module):
@@ -14,6 +15,8 @@ class Backbone(nn.Module):
         self.layers = nn.ModuleList(Block(config) for _ in range(config.layers))
         self.norm = RMSNorm(config.hidden, config.eps)
 
+        self .cos, self.sin = rope_cache(config.rope_theta, config.head_dim, config.max_seq_len, device="cpu")
+
 
 class Qwen2(nn.Module):
     def __init__(self, config):
@@ -22,17 +25,20 @@ class Qwen2(nn.Module):
         self.model = Backbone(config)
         self.lm_head = nn.Linear(config.hidden, config.vocab, bias=False)
 
-    def forward(self, ids):                      # ids [B,T] -> logits [B,T,V]
-        x = self.model.embed_tokens(ids)         # [B,T,896]
-        cos, sin = rope_cache(self.config.rope_theta, self.config.head_dim, ids.shape[1], ids.device)
-        cos, sin = cos.to(x.dtype), sin.to(x.dtype)
-        for block in self.model.layers:
-            x = block(x, cos, sin)
-        return self.lm_head(self.model.norm(x))
+        cos, sin = rope_cache(config.rope_theta, config.head_dim, config.max_seq_len, device="cpu")
+        self.register_buffer("cos", cos, persistent=False)   # moves with .to(device)
+        self.register_buffer("sin", sin, persistent=False) 
+        
+    def forward(self, ids,cache=None):
 
-@torch.no_grad()
-def generate(model, ids, n):                     # naive greedy, no KV cache yet
-    for _ in range(n):
-        nxt = model(ids)[:, -1].argmax(-1, keepdim=True)
-        ids = torch.cat([ids, nxt], dim=1)
-    return ids
+        B, seq_len = ids.shape
+        start = 0 if cache is None else cache.len  
+
+        x = self.model.embed_tokens(ids)         
+        mask = causal_mask(seq_len,start+seq_len, x.device) if seq_len > 1 else None
+
+        for i, layer in enumerate(self.model.layers):
+            x = layer(x, self.cos, self.sin, start, mask, cache,i)
+        return self.lm_head(self.model.norm(x[:, -1]))
+
+
